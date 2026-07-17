@@ -1,0 +1,97 @@
+# ==============================================================
+# docker-compose.yml — Gestion Étudiants et Notes
+# ==============================================================
+#
+# Services :
+#   db  : MySQL 8, initialise la BDD via init.sql au premier lancement
+#   app : Application Java (jar compilé), attend que db soit prêt
+#
+# Démarrage complet en une commande :
+#   docker compose up --build
+#
+# Pour la démo Swing, lancez l'app localement (voir README.md).
+# ==============================================================
+
+services:
+
+  # ------------------------------------------------------------
+  # Service db : base de données MySQL 8
+  # ------------------------------------------------------------
+  db:
+    image: mysql:8.0
+    container_name: miniprojet_db
+
+    # Variables d'environnement MySQL (jamais en dur dans le code)
+    environment:
+      MYSQL_ROOT_PASSWORD: rootpassword
+      MYSQL_DATABASE: gestion_etudiants
+
+    # Monte le script SQL d'initialisation.
+    # MySQL l'exécute automatiquement au PREMIER démarrage du conteneur
+    # (seulement si le volume de données est vide).
+    volumes:
+      - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+      - mysql_data:/var/lib/mysql   # Volume persistant : les données survivent aux redémarrages
+
+    ports:
+      - "3306:3306"   # Expose MySQL sur le port local 3306 (pour la démo locale Swing)
+
+    # Healthcheck : Docker vérifie que MySQL accepte les connexions
+    # avant de démarrer le service app (via depends_on condition).
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost",
+             "-u", "root", "-prootpassword"]
+      interval: 5s      # Vérifie toutes les 5 secondes
+      timeout: 5s       # Timeout par vérification
+      retries: 10       # Jusqu'à 10 tentatives (soit ~50s max)
+      start_period: 20s # Laisse 20s à MySQL pour démarrer avant la première vérification
+
+    networks:
+      - miniprojet_network
+
+  # ------------------------------------------------------------
+  # Service app : application Java Swing
+  # ------------------------------------------------------------
+  app:
+    build:
+      context: ./app       # Le Dockerfile est dans le répertoire app/
+      dockerfile: Dockerfile
+    container_name: miniprojet_app
+
+    # Variables d'environnement pour la connexion JDBC
+    # "db" est le nom du service Docker = nom DNS interne
+    environment:
+      DB_HOST: db
+      DB_PORT: 3306
+      DB_NAME: gestion_etudiants
+      DB_USER: root
+      DB_PASSWORD: rootpassword
+
+    # N'attend pas que db soit prêt (healthcheck vert) avant de démarrer
+    # Le mécanisme de retry dans DatabaseConnection.java gère le délai restant
+    depends_on:
+      db:
+        condition: service_healthy
+
+    networks:
+      - miniprojet_network
+
+    # Swing nécessite un display. Décommentez si vous utilisez X11 forwarding :
+    # environment:
+    #   DISPLAY: host.docker.internal:0
+    # volumes:
+    #   - /tmp/.X11-unix:/tmp/.X11-unix
+
+# ------------------------------------------------------------
+# Volumes : persistence des données MySQL
+# ------------------------------------------------------------
+volumes:
+  mysql_data:
+    driver: local
+
+# ------------------------------------------------------------
+# Réseau : isolation des services
+# ------------------------------------------------------------
+networks:
+  miniprojet_network:
+    driver: bridge
